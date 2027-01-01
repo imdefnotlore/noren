@@ -65,6 +65,35 @@ fn grade(i: usize) -> [f32; 20] {
 }
 
 const KANJI: [&str; 10] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+struct Cell { left: f32, right: f32, top: f32, bottom: f32 }
+
+unsafe fn face(d: &Draw, style: usize, hour: u16, minute: u16, k: f32) -> Result<Vec<(IDWriteTextLayout, f32, f32)>> {
+    let (bahn, seg) = (w!("Bahnschrift"), w!("Segoe UI Variable Display"));
+    let (cond, norm) = (DWRITE_FONT_STRETCH_CONDENSED, DWRITE_FONT_STRETCH_NORMAL);
+    let (hh, mm) = (format!("{hour:02}"), format!("{minute:02}"));
+    let mut rows = vec![];
+    match style {
+        1 => rows.push((d.text(&format!("{hh}:{mm}"), bahn, 210. * k, 700, cond, -4. * k)?, 0.8, 0.21)),
+        2 => for s in [&hh, &mm] { rows.push((d.text(s, bahn, 250. * k, 700, cond, -4. * k)?, 0.74, 0.)); },
+        3 => rows.push((d.text(&format!("{hh}:{mm}"), seg, 150. * k, 250, norm, -3. * k)?, 0.92, 0.)),
+        4 => for s in words(hour, minute) { rows.push((d.text(&s, seg, 88. * k, 600, norm, -2.5 * k)?, 0.82, 0.)); },
+        5 => for s in [format!("{}時", kanji(hour)), format!("{}分", kanji(minute))] { rows.push((d.text(&s, w!("Yu Gothic"), 104. * k, 700, norm, 4. * k)?, 0.72, 0.)); },
+        _ => {}
+    }
+    Ok(rows)
+}
+fn row_sizes(rows: &[(IDWriteTextLayout, f32, f32)]) -> Vec<(f32, f32)> { rows.iter().map(|r| { let (a, b) = measure(&r.0); (a, b * r.1) }).collect() }
+unsafe fn cells(l: &IDWriteTextLayout) -> Vec<Cell> {
+    let size = l.cast::<IDWriteTextFormat>().map(|f| f.GetFontSize()).unwrap_or(0.);
+    let mut line = [DWRITE_LINE_METRICS::default()]; let mut lines = 0; let _ = l.GetLineMetrics(Some(&mut line), &mut lines);
+    let base = line[0].baseline;
+    let mut out = vec![];
+    for i in 0..line[0].length {
+        let (mut x, mut y, mut m) = (0., 0., DWRITE_HIT_TEST_METRICS::default());
+        if l.HitTestTextPosition(i, false, &mut x, &mut y, &mut m).is_ok() && m.width > size * 0.3 { out.push(Cell { left: m.left + m.width * 0.05, right: m.left + m.width * 0.95, top: base - size * 0.72, bottom: base }); }
+    }
+    out
+}
 fn kanji(n: u16) -> String { let (t, o) = (n as usize / 10, n as usize % 10); let mut s = String::new(); if t > 1 { s += KANJI[t]; } if t > 0 { s += "十"; } if o > 0 || t == 0 { s += KANJI[o]; } s }
 fn words(h: u16, m: u16) -> [String; 2] {
     const N: [&str; 30] = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "quarter", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five", "twenty-six", "twenty-seven", "twenty-eight", "twenty-nine"];
@@ -252,52 +281,74 @@ impl Scene {
         self.refresh(look);
         let n = GetLocalTime();
         let k = h / 1200. * [1., 0.72, 1.35][look.size.min(2)];
-        let (bahn, seg) = (w!("Bahnschrift"), w!("Segoe UI Variable Display"));
-        let cond = DWRITE_FONT_STRETCH_CONDENSED; let norm = DWRITE_FONT_STRETCH_NORMAL;
-        let mut rows: Vec<(IDWriteTextLayout, f32, f32)> = vec![];
-        let (hh, mm) = (format!("{:02}", n.wHour), format!("{:02}", n.wMinute));
-        match look.clock {
-            1 => rows.push((d.text(&format!("{hh}:{mm}"), bahn, 210. * k, 700, cond, -4. * k)?, 0.8, 0.21)),
-            2 => for s in [&hh, &mm] { rows.push((d.text(s, bahn, 250. * k, 700, cond, -4. * k)?, 0.74, 0.)); },
-            3 => rows.push((d.text(&format!("{hh}:{mm}"), seg, 150. * k, 250, norm, -3. * k)?, 0.92, 0.)),
-            4 => for s in words(n.wHour, n.wMinute) { rows.push((d.text(&s, seg, 88. * k, 600, norm, -2.5 * k)?, 0.82, 0.)); },
-            5 => for s in [format!("{}時", kanji(n.wHour)), format!("{}分", kanji(n.wMinute))] { rows.push((d.text(&s, w!("Yu Gothic"), 104. * k, 700, norm, 4. * k)?, 0.72, 0.)); },
-            _ => {}
-        }
-        let small = |s: &str| d.text(s, seg, 27. * k, 500, norm, 0.);
-        if look.date == 0 && look.clock > 0 {
-            const D: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-            const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-            rows.push((small(&format!("{} {} {}", D[n.wDayOfWeek as usize % 7], n.wDay, M[(n.wMonth as usize + 11) % 12]))?, 1.15, 0.));
-        }
-        if look.stats > 0 { rows.push((small(&self.stats)?, 1.15, 0.)); }
-        let sizes: Vec<(f32, f32)> = rows.iter().map(|r| { let (a, b) = measure(&r.0); (a, b * r.1) }).collect();
+        let seg = w!("Segoe UI Variable Display");
+        let small = |s: &str| d.text(s, seg, 27. * k, 500, DWRITE_FONT_STRETCH_NORMAL, 0.);
+        let under = |rows: &mut Vec<(IDWriteTextLayout, f32, f32)>| -> Result<()> {
+            if look.date == 0 && look.clock > 0 {
+                const D: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+                const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+                rows.push((small(&format!("{} {} {}", D[n.wDayOfWeek as usize % 7], n.wDay, M[(n.wMonth as usize + 11) % 12]))?, 1.15, 0.));
+            }
+            if look.stats > 0 { rows.push((small(&self.stats)?, 1.15, 0.)); }
+            Ok(())
+        };
+        let mut rows = face(d, look.clock, n.wHour, n.wMinute, k)?;
+        under(&mut rows)?;
+        let sizes = row_sizes(&rows);
         let tall: f32 = sizes.iter().map(|s| s.1).sum();
         let m = 88. * h / 1200.;
-        let low = h - m - 60. * h / 1200. - tall; let wide = sizes.iter().map(|s| s.0).fold(0., f32::max);
-        let (col, mut y) = match look.place {
-            1 => (0., m), 2 => (0.5, m), 3 => (1., m), 4 => (0.5, (h - tall) / 2.), 5 => (0., low), 6 => (1., low),
-            _ => {
-                let key = [look.clock, look.size, look.date, look.depth, look.music, look.mplace];
-                let kept = self.mask.as_ref().and_then(|k| k.spot).filter(|s| s.0 == key).map(|s| s.1);
-                let best = kept.unwrap_or_else(|| {
-                    let want = if look.clock > 0 && look.depth == 0 { 0.17 } else { 0. };
-                    let song = music_box(look, w, h); let mut best = (f32::MAX, (0.5, m));
-                    for r in 0..8 { for c in 0..=24 { let p = (c as f32 / 24., m + (low - m).max(0.) * r as f32 / 7.); let x = m + (w - 2. * m - wide) * p.0;
-                        let part = |a: f32, b: f32, t: f32, u: f32| self.mask.as_ref().map(|k| k.covers((x + wide * a) / w, (p.1 + tall * t) / h, (x + wide * b) / w, (p.1 + tall * u) / h)).unwrap_or(0.);
-                        let split = if look.clock > 0 && look.date == 0 { 1. - sizes.last().map(|s| s.1).unwrap_or(0.) / tall.max(1.) } else { 1. };
-                        let cover = part(0., 1., 0., split); let mut worst = 0f32;
-                        let rows = if matches!(look.clock, 2 | 4 | 5) { 2 } else { 1 }; let cols = if rows == 2 { 2 } else { 4 };
-                        for i in 0..cols { for j in 0..rows { worst = worst.max(part(i as f32 / cols as f32, (i + 1) as f32 / cols as f32, split * j as f32 / rows as f32, split * (j + 1) as f32 / rows as f32)); } }
-                        let date = if split < 1. { part(0., 1., split, 1.) } else { 0. };
-                        let clash = look.music > 0 && x < song.right + 30. && x + wide > song.left - 30. && p.1 < song.bottom + 30. && p.1 + tall > song.top - 30.;
-                        let cost = (cover - want).abs() + (worst - 0.42).max(0.) * 4. + date * 0.35 + if clash { 3. } else { 0. } + r as f32 * 0.02 + (p.0 - 0.5).abs() * 0.05;
-                        if cost < best.0 { best = (cost, p); } } }
-                    best.1 });
-                if let Some(k) = &mut self.mask { k.spot = Some((key, best)); }
-                best } };
-        let x = m + (w - 2. * m - wide) * col;
-        self.behind = self.mask.as_ref().is_some_and(|k| k.covers(x / w, y / h, (x + wide) / w, (y + tall) / h) < 0.5);
+        let low = h - m - 60. * h / 1200. - tall;
+        let key = [look.clock, look.size, look.date, look.depth, look.music, look.mplace, look.place, look.stats];
+        let (col, mut y, clear) = match self.mask.as_ref().and_then(|k| k.spot).filter(|s| s.0 == key) {
+            Some((_, p, clear)) => (p.0, p.1, clear),
+            None => {
+                let (hour, minute) = match look.clock { 4 => (11, 27), 5 => (23, 59), _ => (0, 0) };
+                let mut widest = face(d, look.clock, hour, minute, k)?;
+                let clock_rows = widest.len();
+                under(&mut widest)?;
+                let wide_sizes = row_sizes(&widest); let wide = wide_sizes.iter().map(|s| s.0).fold(0., f32::max);
+                let cells: Vec<Vec<Cell>> = widest.iter().take(clock_rows).map(|r| cells(&r.0)).collect();
+                let limit = |row: usize, i: usize| match look.clock { 4 => 0.3, 5 => 0.2, _ if row == 0 && i == 0 => 0.34, _ => 0.13 };
+                let hidden = |p: (f32, f32)| -> (f32, f32, f32) {
+                    let Some(mask) = &self.mask else { return (0., 0., 0.) };
+                    let (mut sum, mut count, mut over, mut date, mut y) = (0., 0., 0f32, 0f32, p.1);
+                    for (i, (r, s)) in widest.iter().zip(&wide_sizes).enumerate() {
+                        let x = m + (w - 2. * m - s.0) * p.0;
+                        let Some(list) = cells.get(i) else { date = date.max(mask.covers(x / w, y / h, (x + s.0) / w, (y + s.1) / h)); y += s.1; continue };
+                        let top = y - (measure(&r.0).1 - s.1) * 0.55;
+                        for (j, c) in list.iter().enumerate() {
+                            let bars: [[f32; 4]; 5] = std::array::from_fn(|q| {
+                                let (t, b) = (top + c.top + (c.bottom - c.top) * q as f32 / 5., top + c.top + (c.bottom - c.top) * (q + 1) as f32 / 5.);
+                                let lean = r.2 * (y + s.1 - (t + b) / 2.);
+                                [(x + c.left + lean) / w, t / h, (x + c.right + lean) / w, b / h]
+                            });
+                            let v = mask.most(&bars); sum += v; count += 1.; over = over.max(v - limit(i, j));
+                        }
+                        y += s.1;
+                    }
+                    (sum / f32::max(count, 1.), over, date)
+                };
+                let p = match look.place {
+                    1 => (0., m), 2 => (0.5, m), 3 => (1., m), 4 => (0.5, (h - tall) / 2.), 5 => (0., low), 6 => (1., low),
+                    _ => {
+                        let want = if look.clock > 0 && look.depth == 0 { 0.085 } else { 0. };
+                        let song = music_box(look, w, h); let mut best = (f32::MAX, (0.5, m));
+                        for r in 0..14 { for c in 0..=40 {
+                            let p = (c as f32 / 40., m + (low - m).max(0.) * r as f32 / 13.); let x = m + (w - 2. * m - wide) * p.0;
+                            let (cover, over, date) = hidden(p);
+                            let clash = look.music > 0 && x < song.right + 30. && x + wide > song.left - 30. && p.1 < song.bottom + 30. && p.1 + tall > song.top - 30.;
+                            let cost = (cover - want).abs() * 2. + over.max(0.) * 8. + date * 0.35 + if clash { 3. } else { 0. } + r as f32 * 0.011 + (p.0 - 0.5).abs() * 0.05;
+                            if cost < best.0 { best = (cost, p); }
+                        } }
+                        best.1
+                    }
+                };
+                let clear = hidden(p).1 < 0.06;
+                if let Some(k) = &mut self.mask { k.spot = Some((key, p, clear)); }
+                (p.0, p.1, clear)
+            }
+        };
+        self.behind = self.mask.is_some() && clear;
         for (r, s) in rows.iter().zip(&sizes) {
             let x = m + (w - 2. * m - s.0) * col;
             let ty = y - (measure(&r.0).1 - s.1) * 0.55;
