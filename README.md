@@ -2,6 +2,8 @@
 
 Live wallpapers and desktop personalisation for Windows 11, written in Rust.
 
+![The Noren panel turning on a clock behind the figure, falling petals and a music card](docs/noren.gif)
+
 - Videos (mp4, mkv, mov, wmv) and pictures as wallpapers
 - A clock that sits behind the character in the wallpaper
 - A music card with cover, progress and back, pause and skip buttons, for any player Windows knows about
