@@ -9,6 +9,15 @@ Live wallpapers and desktop personalisation for Windows 11, written in Rust.
 - Accent colour, taskbar, mouse pointer, power mode and other Windows settings in one panel
 - Pauses while a maximised window covers the desktop, when the PC is locked, and on battery saver
 
+## Download
+
+Get the zip for your PC from [Releases](https://github.com/imdefnotlore/noren/releases):
+
+- `noren-windows-x64.zip` for Intel and AMD
+- `noren-windows-arm64.zip` for Snapdragon
+
+Unzip it to a folder you want to keep, such as `Documents\Noren`. The app isn't signed, so Windows may warn that the publisher is unknown.
+
 ## Use it
 
 Run `noren.exe` and press **Ctrl + Alt + N**, or click the icon in the system tray.
